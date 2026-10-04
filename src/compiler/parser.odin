@@ -205,7 +205,7 @@ parse_non_negative_number :: proc(s: ^ParserState, whole_part: string) -> NonNeg
 }
 */
 
-join_method_desc :: "A join method (`~`, `=`, `|=`, `and`, `or`, `==`, `!=`, `>`, `>=`, `<`, `<=`, `*`, `/`, `+`, `-`, `%`, `::`, `:`, `->`, `in`, `++`, `&`)"
+join_method_desc :: "A join method (`~`, `=`, `|=`, `and`, `or`, `==`, `!=`, `>`, `>=`, `>>`, `<`, `<=`, `<<`, `*`, `/`, `+`, `-`, `%`, `::`, `:`, `->`, `in`, `++`, `&`)"
 
 get_join_method :: proc(token: TokenContents) -> Maybe(UnitJoinMethod) {
     #partial switch t in token {
@@ -233,6 +233,10 @@ get_join_method :: proc(token: TokenContents) -> Maybe(UnitJoinMethod) {
         return UnitJoinMethod.IsGreaterThan
     case GreaterThanOrEqualToken:
         return UnitJoinMethod.IsGreaterThanOrEqual
+    case LeftShiftToken:
+        return UnitJoinMethod.LeftShift
+    case RightShiftToken:
+        return UnitJoinMethod.RightShift
     case ArrowToken:
         return UnitJoinMethod.Arrow
     case SymbolsToken:
@@ -270,7 +274,7 @@ should_continue_parsing_unit :: proc(
     next_token: TokenContents,
 ) -> bool {
     #partial switch _ in last_segment {
-    case Marker, UnitJoinMethod:
+    case Marker, UnitJoinMethod, ScopeToken, UnScopeToken:
         return true
     }
     _, is_join_method := get_join_method(next_token).(UnitJoinMethod)
@@ -592,6 +596,12 @@ parse_unit_segment_contents :: proc(
             return nil
         }
         return IdentNode{IdentAndPos{ident.ident, ident.has_dollar_at_end, ident_pos}, true}
+
+    case ScopeToken:
+        return ScopeToken{}
+
+    case UnScopeToken:
+        return UnScopeToken{}
 
     case MarkerToken:
         /*

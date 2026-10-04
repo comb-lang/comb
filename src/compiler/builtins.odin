@@ -18,6 +18,7 @@ builtins_err :: "`%s` is a builtin\nCannot override builtins"
 // function_err7 :: "First segment of a 2 segment function call that is used as a value must be either `compiler` or ``\nGot `%s`"
 
 BuiltinFunction :: enum u8 {
+    debug,
     print,
     println,
     eprint,
@@ -36,6 +37,8 @@ BuiltinFunction :: enum u8 {
     cache_get,
     init_http_server,
     cast_func,
+    make_func,
+    flat_make_func,
     save_cursor_pos,
     restore_cursor_pos,
     clear_after_cursor,
@@ -43,6 +46,14 @@ BuiltinFunction :: enum u8 {
     expect_uint,
     serialize_to_json,
     deserialize_from_json,
+    exponential,
+    random_float,
+    to_typed,
+    ceil,
+    floor,
+    count_leading_zero32,
+    now,
+    to_fixed,
 }
 
 GotBuiltin :: struct {
@@ -59,6 +70,8 @@ get_builtin :: proc(name: string) -> GotBuiltin {
         return GotBuiltin{BuiltinFunction.print, .StringToNil}
     case "println":
         return GotBuiltin{BuiltinFunction.println, .StringToNil}
+    case "debug":
+        return GotBuiltin{BuiltinFunction.debug, .AnyToNil}
     case "eprint":
         return GotBuiltin{BuiltinFunction.eprint, .StringToNil}
     case "eprintln":
@@ -72,7 +85,9 @@ get_builtin :: proc(name: string) -> GotBuiltin {
     case "clear":
         return GotBuiltin{BuiltinFunction.clear, .NoArgsToNil}
     case "run_executable":
-        return GotBuiltin{BuiltinFunction.run_executable, .ArrayOfStringsToNil}
+        return GotBuiltin{BuiltinFunction.run_executable, .ProcessDescriptionToInt}
+    case "ProcessDescription":
+        return GotBuiltin{Type.ProcessDescription, Type.Type}
     case "exit":
         return GotBuiltin{BuiltinFunction.exit, .IntToNil}
     case "string_repeat":
@@ -81,6 +96,10 @@ get_builtin :: proc(name: string) -> GotBuiltin {
         return GotBuiltin{BuiltinFunction.init_http_server, .NoArgsToHttpServer}
     case "cast":
         return GotBuiltin{BuiltinFunction.cast_func, .Unknown}
+    case "make":
+        return GotBuiltin{BuiltinFunction.make_func, .Unknown}
+    case "flat_make":
+        return GotBuiltin{BuiltinFunction.flat_make_func, .Unknown}
     case "save_cursor_pos":
         return GotBuiltin{BuiltinFunction.save_cursor_pos, .NoArgsToNil}
     case "restore_cursor_pos":
@@ -92,9 +111,25 @@ get_builtin :: proc(name: string) -> GotBuiltin {
     case "expect_uint":
         return GotBuiltin{BuiltinFunction.expect_uint, .FloatToUInt}
     case "serialize_to_json":
-        return GotBuiltin{BuiltinFunction.serialize_to_json, .Unknown}
+        return GotBuiltin{BuiltinFunction.serialize_to_json, .TypedToString}
     case "deserialize_from_json":
         return GotBuiltin{BuiltinFunction.deserialize_from_json, .Unknown}
+    case "exp":
+        return GotBuiltin{BuiltinFunction.exponential, .FloatToFloat}
+    case "random_float":
+        return GotBuiltin{BuiltinFunction.random_float, .NoArgsToFloat}
+    case "to_typed":
+        return GotBuiltin{BuiltinFunction.to_typed, .Unknown}
+    case "ceil":
+        return GotBuiltin{BuiltinFunction.ceil, .FloatToUInt}
+    case "floor":
+        return GotBuiltin{BuiltinFunction.floor, .FloatToUInt}
+    case "count_leading_zero32":
+        return GotBuiltin{BuiltinFunction.count_leading_zero32, .UIntToUInt}
+    case "to_fixed":
+        return GotBuiltin{BuiltinFunction.to_fixed, .FloatUIntToString}
+    case "now":
+        return GotBuiltin{BuiltinFunction.now, .NoArgsToFloat}
     case "Int":
         return GotBuiltin{Type.Int, .Type}
     case "UInt":
@@ -113,6 +148,10 @@ get_builtin :: proc(name: string) -> GotBuiltin {
         return GotBuiltin{Type.ImportedFile, .Type}
     case "Any":
         return GotBuiltin{Type.Any, .Type}
+    case "Typed":
+        return GotBuiltin{Type.Typed, .Type}
+    case "Scoped":
+        return GotBuiltin{Type.Scoped, .Type}
     case "Compiler":
         return GotBuiltin{Type.Compiler, .Type}
     case "CompilerCache":
@@ -193,15 +232,60 @@ add_unnamed_variable :: proc(
     loc := #caller_location,
 ) -> VariableRef {
     utils.call(loc, "add_unnamed_variable", "")
-    var_ref := VariableRef{len(s.scopes) - 1, len(s.scopes[len(s.scopes) - 1].variables)}
+    local_ref := VariableRef{len(s.scopes) - 1, len(s.scopes[len(s.scopes) - 1].variables)}
     append_soa_elem(
         &s.scopes[len(s.scopes) - 1].variables,
         ScopeVariable{variable_type, variable_is_re},
     )
-    return var_ref
+    return local_ref
 }
 
-// The boolean returned is whether there are errors
+// Returns `false` on failure
+check_local_name :: proc(s: ^CheckerState, name: IdentAndPos) -> bool {
+    if get_builtin(name.ident).value != nil {
+        utils.diagnostic(s.r, get_range(name), builtins_err, name.ident)
+        return false
+    }
+    if name.ident in s.locals_map {
+        utils.diagnostic(s.r, get_range(name), "Redeclaration of local `%s`", name.ident)
+        return false
+    }
+    alt_ident := ""
+    if name.has_dollar_at_end {
+        alt_ident = name.ident[:len(name.ident) - 1]
+    } else {
+        alt_ident = utils.aprintf(s.a, "%s$", name.ident)
+    }
+    if alt_ident in s.locals_map {
+        utils.diagnostic(
+            s.r,
+            get_range(name),
+            "Declaring local called `%s` when local called `%s` is already declared",
+            name.ident,
+            alt_ident,
+            type = .Warning,
+        )
+    }
+    return true
+}
+
+add_binding :: proc(
+    s: ^CheckerState,
+    type: Type,
+    value: ExactValue,
+    binding: IdentAndPos,
+) -> Maybe(BindingRef) {
+    if !check_local_name(s, binding) {
+        return nil
+    }
+    nesting_level := uint(len(s.scope_state.scopes) - 1)
+    out := BindingRef{nesting_level, len(s.scope_state.scopes[nesting_level].bindings)}
+    append_elem(&s.scope_state.scopes[nesting_level].bindings, ScopeBinding{type, value})
+    s.scope_state.locals_map[binding.ident] = out
+    return out
+}
+
+// Return `VariableRef{}, false` on failure
 add_variable :: proc(
     s: ^CheckerState,
     variable_type: Type,
@@ -219,38 +303,10 @@ add_variable :: proc(
         TextAndPos{variable.ident, variable.pos},
         can_have_dollar_postfix = true,
     )
-    if get_builtin(variable.ident).value != nil {
-        utils.diagnostic(s.r, get_range(variable), builtins_err, variable.ident)
+    if !check_local_name(s, variable) {
         return VariableRef{}, false
     }
-    if variable.ident in s.variables_map {
-        utils.diagnostic(
-            s.r,
-            get_range(variable),
-            "Redeclaration of variable `%s`",
-            variable.ident,
-        )
-        return VariableRef{}, false
-    }
-    alt_ident := ""
-    if variable.has_dollar_at_end {
-        alt_ident = variable.ident[:len(variable.ident) - 1]
-    } else {
-        alt_ident = utils.aprintf(s.a, "%s$", variable.ident)
-    }
-    if alt_ident in s.variables_map {
-        utils.diagnostic(
-            s.r,
-            get_range(variable),
-            "Declaring variable called `%s` when variable called `%s` is already declared",
-            variable.ident,
-            alt_ident,
-            type = .Warning,
-        )
-    }
-    var_ref := add_unnamed_variable(s, variable_type, variable.has_dollar_at_end)
-    if variable.ident != "" {
-        s.variables_map[variable.ident] = var_ref
-    }
-    return var_ref, true
+    ref := add_unnamed_variable(s, variable_type, variable.has_dollar_at_end)
+    s.scope_state.locals_map[variable.ident] = ref
+    return ref, true
 }

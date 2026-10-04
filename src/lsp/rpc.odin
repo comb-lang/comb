@@ -193,8 +193,7 @@ ServerCapabilities :: struct {
 send_response :: proc(data: Response) {
     builder := utils.make_builder(&lsp_state.temp_arena)
     defer utils.delete_builder(builder)
-    opt := json.Marshal_Options{}
-    err := json.marshal_to_writer(builder, data, &opt)
+    err := json.marshal_to_writer(builder, data, json.Marshal_Options{})
     if err != nil {
         fmt.wprintfln(utils.debug_writer, "Failed to marshal: %v", err)
         os.exit(1)

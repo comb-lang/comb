@@ -21,6 +21,7 @@
 # General
 
 - See [the memory model](./readme.md#current-memory-model)
+- See [the examples](./examples/readme.typ)
 
 <!--
 - `~` means that something is being mutated
@@ -60,15 +61,15 @@ re my_array$ = []Int(1, 2, 3)
 
 ```
 my_number$ = my_number$ + 5
-my_array$ = my_array$ ++ []Int(4, 5)
+my_array$ = my_array$ ++ [4, 5]
 my_array$ = increment_by(my_array$, 1)
 my_array$ = my_array$ ~ [3] = square_root(my_array$[3])
 my_array$ = my_array$ ~ [3] = my_array$[3] + 1
 // OR (TODO: Support syntaxes roughly like the following)
 my_number$ += 5
-my_array$ ++= []Int(4, 5)
+my_array$ ++= [4, 5]
 my_array$ |= increment_by(1)
-my_array$ ~ [3] |= sqrt()
+my_array$ ~ [3] |= square_root()
 my_array$ ~ [3] += 1
 ```
 

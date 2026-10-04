@@ -6,10 +6,10 @@ function create_svg_elem(elem) {
   switch (elem.variant) {
     case tag_indexes.Line: {
       const line = document.createElementNS(svgNS, "line")
-      line.setAttribute("x1", elem.paylaod.field0)
-      line.setAttribute("y1", elem.paylaod.field1)
-      line.setAttribute("x2", elem.paylaod.field2)
-      line.setAttribute("y2", elem.paylaod.field3)
+      line.setAttribute("x1", elem.payload.field0)
+      line.setAttribute("y1", elem.payload.field1)
+      line.setAttribute("x2", elem.payload.field2)
+      line.setAttribute("y2", elem.payload.field3)
       line.setAttribute("stroke-width", elem.payload.field4)
       line.setAttribute("stroke", elem.payload.field5)
       return line
@@ -17,34 +17,128 @@ function create_svg_elem(elem) {
   }
 }
 
+function create_basic_html_elem(elem_name, props) {
+  const out = document.createElement(elem_name)
+  out.setAttribute("style", props.field0)
+  for (const child of props.field1) {
+    out.append(...create_html_elem(child))
+  }
+  return out
+}
+
+let memoized_cache = new Map
+let next_memoized_cache = new Map
+
+function handle_memoized(memoized) {
+  const middle_map = memoized_cache.get(memoized.field1)
+  if (middle_map !== undefined) {
+    const cached = middle_map.get(memoized.field0.value)
+    if (cached !== undefined) {
+      console.log("Saved recomputation by using memoization cache")
+      middle_map.delete(memoized.field0.value)
+      return cached
+    }
+  }
+  return memoized.field1(memoized.field0).flatMap(create_html_elem)
+}
+
+let unique_id_index = 0;
 function create_html_elem(elem) {
   switch (elem.variant) {
+    case tag_indexes.Memoized: {
+      const out = handle_memoized(elem.payload)
+      const next_middle_map = next_memoized_cache.get(elem.payload.field1) ?? new Map
+      next_middle_map.set(elem.payload.field0.value, out)
+      next_memoized_cache.set(elem.payload.field1, next_middle_map)
+      return out
+    }
+    case tag_indexes.H1: {
+      return [create_basic_html_elem("h1", elem.payload)]
+    }
+    case tag_indexes.H2: {
+      return [create_basic_html_elem("h2", elem.payload)]
+    }
+    case tag_indexes.H3: {
+      return [create_basic_html_elem("h3", elem.payload)]
+    }
+    case tag_indexes.H4: {
+      return [create_basic_html_elem("h4", elem.payload)]
+    }
+    case tag_indexes.H5: {
+      return [create_basic_html_elem("h5", elem.payload)]
+    }
+    case tag_indexes.H6: {
+      return [create_basic_html_elem("h6", elem.payload)]
+    }
     case tag_indexes.Button: {
       const button = document.createElement("button")
+      button.setAttribute("style", elem.payload.field2)
       button.onclick = () => {
-        state = elem.payload.field1
+        state = elem.payload.field1(state.field0, state.field1)
         render_ui()
       }
       for (const child of elem.payload.field0) {
-        button.appendChild(create_html_elem(child))
+        button.append(...create_html_elem(child))
       }
-      return button
+      return [button]
+    }
+    case tag_indexes.CheckboxInput: {
+      const input = document.createElement("input")
+      input.type = "checkbox"
+      input.id = unique_id_index
+      input.checked = elem.payload.field0
+      input.onchange = (e) => {
+        state = elem.payload.field2(e.target.checked, state.field0, state.field1)
+        render_ui()
+      }
+
+      const label = document.createElement("label")
+      label.appendChild(document.createTextNode(elem.payload.field1))
+      label.setAttribute("for", unique_id_index)
+
+      unique_id_index += 1
+      return [input, label]
+    }
+    case tag_indexes.RangeInput: {
+      const input = document.createElement("input")
+      input.type = "range"
+      input.min = elem.payload.field0
+      input.max = elem.payload.field1
+      input.step = elem.payload.field2
+      input.valueAsNumber = elem.payload.field3
+      input.onchange = (e) => {
+        state = elem.payload.field4(e.target.valueAsNumber, state.field0, state.field1);
+        render_ui();
+      }
+      return [input]
+    }
+    case tag_indexes.NumberInput: {
+      const input = document.createElement("input")
+      input.type = "number"
+      if (elem.payload.field0.variant == tag_indexes.Some) {
+        input.min = elem.payload.field0.payload
+      }
+      if (elem.payload.field1.variant == tag_indexes.Some) {
+        input.max = elem.payload.field1.payload
+      }
+      input.valueAsNumber = elem.payload.field2
+      input.onchange = (e) => {
+        state = elem.payload.field3(e.target.valueAsNumber, state.field0, state.field1);
+        render_ui();
+      }
+      return [input]
     }
     case tag_indexes.Div: {
-      const div = document.createElement("div")
-      div.setAttribute("style", elem.payload.field0)
-      for (const child of elem.payload.field1) {
-        div.appendChild(create_html_elem(child))
-      }
-      return div
+      return [create_basic_html_elem("div", elem.payload)]
     }
     case tag_indexes.Text: {
-      return document.createTextNode(elem.payload)
+      return [document.createTextNode(elem.payload)]
     }
     case tag_indexes.Span: {
       const span = document.createElement("span")
-      span.appendChild(document.createTextNode(elem.payload))
-      return span
+      span.setAttribute("style", elem.payload.field0)
+      span.appendChild(document.createTextNode(elem.payload.field1))
+      return [span]
     }
     case tag_indexes.Svg: {
       const svg = document.createElementNS(svgNS, "svg")
@@ -53,10 +147,47 @@ function create_html_elem(elem) {
       for (const child of elem.payload.field3) {
         svg.appendChild(create_svg_elem(child))
       }
-      return svg
+      return [svg]
+    }
+    case tag_indexes.Img: {
+      const img = document.createElement("img")
+      img.setAttribute("style", elem.payload.field0)
+      img.setAttribute("src", elem.payload.field1)
+      img.setAttribute("alt", elem.payload.field2)
+      return [img]
     }
     case tag_indexes.Br: {
-      return document.createElement("br")
+      return [document.createElement("br")]
+    }
+    case tag_indexes.Canvas: {
+      function convert(float) {
+        return Math.floor(float * 256)
+      }
+      const pixels = new Uint8ClampedArray(elem.payload.field1.payload.length * 4)
+      if (elem.payload.field1.variant == tag_indexes.Greyscale) {
+        for (let i = 0; i < elem.payload.field1.payload.length; i += 1) {
+          const converted = convert(elem.payload.field1.payload[i])
+          pixels[i*4] = converted
+          pixels[i*4 + 1] = converted
+          pixels[i*4 + 2] = converted
+          pixels[i*4 + 3] = 255
+        }
+      } else {
+         for (let i = 0; i < elem.payload.field1.payload.length; i += 1) {
+          const pixel = elem.payload.field1.payload[i]
+          pixels[i*4] = convert(pixel.field0)
+          pixels[i*4 + 1] = convert(pixel.field1)
+          pixels[i*4 + 2] = convert(pixel.field2)
+          pixels[i*4 + 3] = 255
+        }
+      }
+      const canvas = document.createElement("canvas")
+      canvas.style = elem.payload.field2
+      canvas.width = elem.payload.field0
+      canvas.height = elem.payload.field1.payload.length / elem.payload.field0
+      const ctx = canvas.getContext("2d")
+      ctx.putImageData(new ImageData(pixels, elem.payload.field0), 0, 0)
+      return [canvas]
     }
     case tag_indexes.Select: {
       const select = document.createElement("select")
@@ -68,27 +199,52 @@ function create_html_elem(elem) {
       }
       select.setAttribute("style", elem.payload.field0)
       select.onchange = () => {
-        state = elem.payload.field1[select.value].field1
+        state = elem.payload.field1[select.value].field1(state.field1, state.field1)
         render_ui()
       }
-      return select
+      return [select]
+    }
+    case tag_indexes.Dialog: {
+      const dialog = document.createElement("dialog")
+      if (elem.payload.field0) {
+        dialog.setAttribute("open", "")
+      }
+      dialog.setAttribute("style", elem.payload.field1)
+      for (const child of elem.payload.field2) {
+        dialog.append(...create_html_elem(child))
+      }
+      return [dialog]
     }
   }
 }
 
 function render_ui() {
-  const now = Date.now()
+  if (state.field2.variant == tag_indexes.Fetch) {
+    on_complete = state.field2.payload.field1
+    fetch(state.field2.payload.field0).then(response => {
+      response.bytes().then(fetched => {
+        state = on_complete(fetched, state.field0, state.field1)
+        render_ui()
+      })
+    })
+  }
   // TODO: Sync global state across multiple instances of the website
-  localStorage.setItem("global-state", JSON.stringify(state.field0))
-  ui = state.field1.field0(state.field0, {field0: {field0: now}})
+  localStorage.setItem("global-state", JSON.stringify(state.field1))
+  ui = render(state.field0, state.field1)
   document.body.innerHTML = ""
   document.title = ui.field0
+  document.documentElement.setAttribute("style", ui.field2.field0)
+  document.body.setAttribute("style", ui.field2.field1)
+  console.log(`${performance.now()}: Updating DOM`)
   for (const elem of ui.field1) {
-    document.body.appendChild(create_html_elem(elem))
+    document.body.append(...create_html_elem(elem))
   }
+  memoized_cache = next_memoized_cache
+  next_memoized_cache = new Map
+  console.log(`${performance.now()}: Finished updating DOM`)
 }
 
 window.onkeydown = (e) => {
-  state = ui.field2({field0: e.key})
+  state = on_key_down({field0: e.key}, state, global_state)
   render_ui()
 }

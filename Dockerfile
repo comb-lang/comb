@@ -4,7 +4,7 @@ FROM debian:latest
 RUN apt-get -y update
 RUN apt-get -y upgrade
 RUN apt-get install -y git gcc-aarch64-linux-gnu g++-aarch64-linux-gnu lld curl unzip clang zstd
-RUN curl --location https://github.com/odin-lang/Odin/releases/download/dev-2026-09/odin-linux-amd64-dev-2026-09.tar.gz -o odin.tar.gz
+RUN curl --location https://github.com/odin-lang/Odin/releases/download/dev-2026-12/odin-linux-amd64-dev-2026-12.tar.gz -o odin.tar.gz
 RUN tar -xvzf odin.tar.gz -C /usr/bin --strip-components 1
 
 RUN mkdir build

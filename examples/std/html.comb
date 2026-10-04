@@ -26,19 +26,87 @@ SvgElem = \
     },
 \
 
-HtmlElem[GlobalState] = \
-    Button: {children: HtmlElem[GlobalState][], onclick: State[GlobalState]},
-    Div: {style: String, children: HtmlElem[GlobalState][]},
+BasicHtmlElemProps[S, G] = {
+    style: String,
+    children: HtmlElem[S, G][],
+}
+
+// r, g, b in range 0-1 inclusive
+Pixel = {r: Float, g: Float, b: Float}
+
+Memoized[S, G] = {
+    // TODO: Use existential types rather than `Typed` for more type safety once
+    // the compiler handles them well enough
+    data: Typed,
+    func: (Typed) -> HtmlElem[S, G][],
+}
+
+HtmlElem[S, G] = \
+    // If there is a `Memoized` in the current UI that has the same data and
+    // same func as a memoized in the previous markup, then the HTML elements
+    // are re-used.
+    // Only uses the cache for a particular data and func once since I don't
+    // know if there's any weird state in HTML elements that causes odd behavior
+    // if the same elements are in multiple parts of the page.
+    // Would be relevant if scopes used existential types:
+    // - The existential types implementation in the current compiler has an
+    //   issue where if `S` or `G` are `Scoped`, then they have to have the type
+    //   of `data`. You wouldn't be able to have event handlers in memoized UI
+    //   until this issue gets fixed.
+    Memoized: Memoized[S, G],
+    // TODO: Maybe add a better way of creating several variants with the same payload
+    H1: BasicHtmlElemProps[S, G],
+    H2: BasicHtmlElemProps[S, G],
+    H3: BasicHtmlElemProps[S, G],
+    H4: BasicHtmlElemProps[S, G],
+    H5: BasicHtmlElemProps[S, G],
+    H6: BasicHtmlElemProps[S, G],
+    Button: {children: HtmlElem[S, G][], onclick: (S, G) -> State[S, G], style: String},
+    CheckboxInput: {
+        value: Bool,
+        label: String,
+        onchange: (Bool, S, G) -> State[S, G],
+    },
+    RangeInput: {
+        min: Float,
+        max: Float,
+        interval: Float,
+        value: Float,
+        onchange: (Float, S, G) -> State[S, G],
+    },
+    NumberInput: {
+        // TODO: Support steps other than 1
+        min: u.Maybe[Int],
+        max: u.Maybe[Int],
+        value: Int,
+        onchange: (Int, S, G) -> State[S, G],
+    },
+    Div: BasicHtmlElemProps[S, G],
     Text: String,
-    Span: String,
+    Span: {style: String, contents: String},
     Svg: {style: String, width: UInt, height: UInt, contents: SvgElem[]},
+    Img: {style: String, src: String, alt: String},
     :Br,
+    Canvas: {
+        // pixels.len % width == 0
+        width: UInt,
+        pixels: \
+            Greyscale: Float[],
+            Color: Pixel[],
+        \,
+        style: String,
+    },
     Select: {
         style: String,
         options: {
             label: String,
-            on_select: State[GlobalState],
+            on_select: (S, G) -> State[S, G],
         }[],
+    },
+    Dialog: {
+        open: Bool,
+        style: String,
+        children: HtmlElem[S, G][],
     },
 \
 
@@ -46,42 +114,73 @@ Key = {
     key: String,
 }
 
-UI[GlobalState] = {
-    page_title: String,
-    ui_contents: HtmlElem[GlobalState][],
-    on_key_down: (Key) -> State[GlobalState],
+PageStyles = {
+    root_style: String,
+    body_style: String,
 }
 
+no_styles = {root_style = "", body_style = ""}
+
+UI[S, G] = {
+    page_title: String,
+    ui_contents: HtmlElem[S, G][],
+    styles: PageStyles,
+}
+
+// TODO: Add this back
 RenderInfo = {
     date: t.Date,
 }
 
-StateWithoutGlobalState[GlobalState] = {
-    render: (GlobalState, RenderInfo) -> UI[GlobalState],
-    serialize: () -> String,
-}
+// TODO: Decide whether the concepts of side-effects and doing something in the
+// background while the UI remains responsive should be handled as part of the
+// UI library using something like commands or as part of the language using
+// something like algebraic effects and promises
+Command[S, G] = \
+    :None,
+    Fetch: {
+        url: String,
+        handler: (UInt[], S, G) -> State[S, G],
+    },
+\
 
-State[GlobalState] = {
-    global_state: GlobalState,
-    other_state: StateWithoutGlobalState[GlobalState]
+State[S, G] = {
+    state: S,
+    global_state: G,
+    command: Command[S, G],
 }
 
 EmptyGlobalState = \:None\ // TODO: Be able to use `{:}`
 empty_global_state = :None // TODO: Be able to use `{=}`
-
-Site[GlobalState] = {
-    initial_global_state: GlobalState,
-    // The string passed in is the serialized state
-    pages: OrderedHashMap[String, (String) -> StateWithoutGlobalState[GlobalState]], // TODO: Be able to use an unordered hash map
+ignore_keypress[S, G] = |_: Key, s: S, g: G| -> State[S, G] {
+    return {state = s, global_state = g, command = :None}
 }
 
-html_page = |js: String| -> String {
+Page[S, G] = {
+    // The string passed in is the serialized state
+    state: (String) -> S,
+    serialize_state: (S) -> String,
+    render: (S, G) -> UI[S, G],
+    on_key_down: (Key, S, G) -> State[S, G],
+}
+
+Site[GlobalState] = {
+    global_styles: String,
+    initial_global_state: GlobalState,
+    // TODO: Be able to use an unordered hash map
+    pages: OrderedHashMap[String, scope(Page[Scoped, GlobalState])],
+    assets: OrderedHashMap[String, {system_path: String}],
+}
+
+html_page = |js: String, global_styles: String| -> String {
     // The close tags are split up so that the browser interprets them as JS strings rather than HTML close tags
 	// TODO: JS should be tree-shaked so the `html_page` function shouldn't even be included in the emitted JS code
     return
         "<!DOCTYPE html>" &
         "<html lang=\"en\">" &
             "<head>" &
+                // TODO: Update the global styles on hot reload
+                "<style>" & global_styles & "</style>" &
                 "<meta charset=\"UTF-8\" />" &
                 "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">" &
                 "<script>" & js & "</" & "script>" &
@@ -99,14 +198,24 @@ prod_js = base_js & #load "./js/static.js"
 reload_js = #load "./js/reload.js"
 
 build_reactive_site[GlobalState] = |c: Compiler, s: Site[GlobalState], path: String| {
-    for rel_page_path, ui in s.pages {
+    for rel_asset_path, asset in s.assets {
+        contents = read_file(asset.system_path)
+        write_file(path & "/" & rel_asset_path, contents)
+    }
+    for rel_page_path, ui_scoped in s.pages {
         page_path = path & "/" & p.normalize_path(rel_page_path) & ".html"
         make_dir_all(p.dir(page_path))
+        ui = unscope(ui_scoped, PageState)
         // TODO: Be able to define the map something like `{"ui": ui()}`
-        map = OrderedHashMap("state" = {
-            global_state = s.initial_global_state,
-            other_state = ui(""),
-        })
+        map = OrderedHashMap(
+            "state" = {
+                new_state = ui.state(""),
+                new_global_state = s.initial_global_state,
+                command = :None,
+            },
+            "render" = ui.render,
+            "on_key_down" = ui.on_key_down,
+        )
         // TODO: Add minification:
         // - Maybe there could be an argument with the type
         //   `\:Minify, :LeaveNames\` in the future
@@ -115,26 +224,36 @@ build_reactive_site[GlobalState] = |c: Compiler, s: Site[GlobalState], path: Str
         //   `(OrderedHashMap[String, Any], String, minify = true)`, and then you
         //   call it like `emit_js_code(map, glue, minify = true)`
         js = c.emit_js_code(map, prod_js)
-        write_file(page_path, html_page(js))
+        write_file(page_path, html_page(js, s.global_styles))
     }
 }
 
-// TODO: Implement state-preserving hot-reload using the `-watch` flag and compiler cache and a websocket
 serve_reactive_site[GlobalState] = |c: Compiler, server: HttpServer, s: Site[GlobalState]| {
     println("Serving reactive site on port " & server.port.to_str)
-    html = html_page(reload_js)
+    html = html_page(reload_js, s.global_styles)
     server.set_handler(|req: HttpRequest| -> HttpResponse {
         println("Handling request for " & req.url)
         // TODO: Add path normalisation
         if req.url in s.pages {
             return Html: html
         }
+        if req.url in s.assets {
+            return Plain: read_file(s.assets[req.url].system_path)
+        }
         match u.try_remove_end(req.url, "code.js") {
             Some: page_path {
                 if page_path in s.pages {
+                    page = unscope(s.pages[page_path], PageState)
                     map = OrderedHashMap(
-                        "state_from_serialized" = s.pages[page_path],
-                        "initial_global_state" = s.initial_global_state,
+                        "deserialize_state" = page.state,
+                        "serialize_state" = page.serialize_state,
+                        "render" = page.render,
+                        "initial_state" = {
+                            new_state = page.state,
+                            new_global_state = s.initial_global_state,
+                            command = :None,
+                        },
+                        "on_key_down" = page.on_key_down,
                     )
                     return Js: c.emit_js_code(map, base_js)
                 }

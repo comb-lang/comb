@@ -64,6 +64,8 @@ create_joined_values :: proc(
          .IsGreaterThanOrEqual,
          .IsLessThanOrEqual,
          .Modulo,
+         .LeftShift,
+         .RightShift,
          .In: // TODO
     case .Multiplication, .Division, .Addition, .Subtraction:
         comptime0, val0_is_comptime := val0.(ExactValue)

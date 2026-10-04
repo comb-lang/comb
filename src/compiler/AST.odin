@@ -110,6 +110,8 @@ UnitSegmentContents :: union #no_nil {
     Char,
     Bool,
     Marker,
+    ScopeToken,
+    UnScopeToken,
     Import,
     UnitJoinMethod,
 }
@@ -171,15 +173,19 @@ UnitJoinMethod :: enum {
     Arrow, // Used for function types (for example `(String) -> U64`)
 
     // Prioraty 5
+    LeftShift,
+    RightShift,
+
+    // Prioraty 6
     Addition,
     Subtraction,
     Modulo,
 
-    // Prioraty 6
+    // Prioraty 7
     Multiplication,
     Division,
 
-    // Prioraty 7
+    // Prioraty 8
     Dot,
 }
 
